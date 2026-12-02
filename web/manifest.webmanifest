@@ -1,0 +1,30 @@
+{
+  "name": "SMOVE — smoother routes in Turin",
+  "short_name": "SMOVE",
+  "description": "Smoother, safer routes for e-scooters, bikes and skateboards in Turin.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#E6F0E3",
+  "theme_color": "#1F4A2B",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

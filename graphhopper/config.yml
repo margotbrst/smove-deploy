@@ -1,0 +1,30 @@
+graphhopper:
+  datareader.file: /app/graphhopper/turin.osm.pbf
+  graph.location: /app/graphhopper/graph-cache
+  import.osm.ignored_highways: motorway,trunk
+  graph.encoded_values: bike_access, bike_priority, bike_average_speed, bike_network, roundabout, surface, smoothness, road_class, road_environment, max_speed, foot_access, car_access, track_type, mtb_rating, hike_rating
+  custom_models.directory: /app/graphhopper/custom_models
+  profiles:
+    - name: scooter
+      custom_model_files: [bike.json, smove_scooter.json]
+    - name: bike
+      custom_model_files: [bike.json]
+    - name: skateboard
+      custom_model_files: [bike.json, smove_skateboard.json]
+  profiles_ch: []
+  profiles_lm:
+    - profile: scooter
+    - profile: bike
+    - profile: skateboard
+  prepare.lm.landmarks: 16
+  routing.max_visited_nodes: 1500000
+  graph.dataaccess.default_type: RAM_STORE
+server:
+  application_connectors:
+    - type: http
+      port: 8989
+      bind_host: 127.0.0.1
+  admin_connectors:
+    - type: http
+      port: 8990
+      bind_host: 127.0.0.1

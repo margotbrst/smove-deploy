@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#1F4A2B" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<title>SMOVE · privacy</title>
+<style>
+  html, body { margin:0; font-family: Inter, system-ui, -apple-system, sans-serif; color:#1E2420; background:#fff; }
+  main { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 40px); }
+  h1 { font: 700 28px Lexend, system-ui; margin: 8px 0 4px; } h2 { font: 600 18px Lexend, system-ui; margin: 28px 0 8px; }
+  p, li { font-size: 16px; line-height: 1.6; color: #2B322D; } ul { padding-left: 20px; }
+  .muted { color:#5E6660; font-size: 14px; } a { color:#2F6B3C; font-weight:600; }
+  .box { background:#EAF3E8; border-radius: 16px; padding: 14px 16px; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← SMOVE</a>
+  <h1>Privacy</h1>
+  <p class="muted">Plain English. Last updated 1 December 2026. This is a student project and a test version.</p>
+
+  <div class="box"><p style="margin:0"><b>In short:</b> SMOVE works without an account. Your trips stay on your phone. We only receive anonymous bump points that can't be linked to you, and never near where you start or stop.</p></div>
+
+  <h2>What SMOVE uses on your phone</h2>
+  <ul>
+    <li><b>Location, only while SMOVE is open</b>, to plan routes from where you are, guide you, and place the bumps your phone feels.</li>
+    <li><b>Motion sensors, only during a ride</b> (from “Start ride” to “End ride”). The vibration signal is analysed on your phone. Raw sensor data never leaves it. Nothing is asked while you ride.</li>
+    <li><b>Camera or photos, only if you add a photo</b> to a hazard report.</li>
+  </ul>
+
+  <h2>What we receive</h2>
+  <ul>
+    <li><b>Bump events</b>: a point on the map, the time, your heading and speed, how strong the bump was, your vehicle type, and, if you choose to tell us on the ride summary, what it was.</li>
+    <li><b>Reports and votes</b>: the hazard type, its position, your optional comment and photo, and “Still there / Fixed”.</li>
+    <li><b>An anonymous phone ID</b> made from a random number and the date. It changes every 24 hours and is not linked to your name, email or account. We use it to count different riders and to stop spam.</li>
+    <li><b>Route searches</b>: your start and destination are used to compute routes and are not stored.</li>
+  </ul>
+
+  <h2>What we never do</h2>
+  <ul>
+    <li>We never store your trip (your GPS trace). Only a ride summary stays on your phone.</li>
+    <li>We never send bumps within 200 m of where your ride starts or ends, so nobody can find your home.</li>
+    <li>We remove the location and other metadata from photos before saving them.</li>
+    <li>We don't sell data, show ads, or use tracking cookies.</li>
+  </ul>
+
+  <h2>Where data is kept</h2>
+  <p>Hazard data is stored in a database in the European Union (Supabase, Ireland). The app runs on Render, in Frankfurt (Germany, EU). Maps come from OpenFreeMap and OpenStreetMap; place search uses Photon by Komoot. Confirmed hazards (positions, types, photos) are public on the SMOVE map, because that is how riders help each other.</p>
+
+  <h2>How long</h2>
+  <p>Bump events are used for 60 days to build the map. Hazards stay on the map until riders confirm they are fixed.</p>
+
+  <h2>Your choices</h2>
+  <ul>
+    <li>You can plan routes and try a demo ride without sharing anything: choose “Not now”. Bumps are only recorded during a ride you start.</li>
+    <li>You can withdraw your consent at any time: <a href="#" id="reset">reset my choice</a>, or block location and motion access in Safari settings.</li>
+    <li>Because events are anonymous, we can't find “your” data by name. If you have a question or a request under the GDPR, contact the SMOVE team.</li>
+  </ul>
+</main>
+<script src="/consent.js"></script>
+<script>document.getElementById('reset').onclick = (e) => { e.preventDefault(); smoveResetConsent(); alert('Done. SMOVE will ask again next time.'); };</script>
+</body>
+</html>

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#1F4A2B" />
+<title>SMOVE · Hazards near me</title>
+<meta name="theme-color" content="#1F4A2B" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="SMOVE" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon-180.png" />
+<script src="/consent.js"></script>
+<style>
+  :root { --ink:#1E2420; --muted:#5E6660; --deep:#2F6B3C; --night:#1F4A2B; --sage:#EAF3E8; --pot:#C2410C; --surface:#F6F8F5; }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  html, body { margin:0; font-family: Inter, system-ui, -apple-system, sans-serif; color: var(--ink); background:#fff; }
+  main { max-width: 560px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 96px); display:flex; flex-direction:column; gap:14px; }
+  h1 { font: 700 26px Lexend, system-ui; margin:0; } h2 { font: 600 18px Lexend, system-ui; margin:0; }
+  .muted { color: var(--muted); font-size: 14px; line-height: 1.4; }
+  .chips { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; }
+  .chip, button { font: 600 15px Inter, system-ui; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--sage); color: var(--ink); cursor:pointer; white-space: nowrap; }
+  .chip[aria-pressed="true"] { background: var(--night); color:#fff; }
+  .card { border: 1px solid var(--sage); border-radius: 18px; padding: 14px; display:flex; flex-direction:column; gap:8px; }
+  .card .head { display:flex; gap:12px; align-items:center; } .card img { width:56px; height:56px; object-fit:cover; border-radius:12px; margin-left:auto; }
+  .dot { width:14px; height:14px; border-radius:7px; flex:none; }
+  .ok { color: var(--deep); font-weight:600; font-size:14px; } .wait { color: var(--muted); font-weight:600; font-size:14px; }
+  .votes { display:flex; gap:8px; } .votes button { flex:1; }
+  .primary { background: var(--deep); color:#fff; width:100%; min-height:52px; font-size:16px; }
+  .fab { position: fixed; left: 16px; right: 16px; width: auto; bottom: calc(env(safe-area-inset-bottom) + 16px); max-width: 528px; margin: 0 auto; }
+  textarea, select { width:100%; font: 16px Inter, system-ui; border-radius: 14px; border: 1px solid #D3D7CF; padding: 12px; }
+  textarea { min-height: 88px; } select { min-height: 48px; background:#fff; }
+  .note { background:#FFF4E5; border-left:4px solid var(--pot); padding:10px 14px; border-radius:12px; font-size:14px; }
+  .thumb { width: 120px; border-radius: 12px; }
+  a { color: var(--deep); font-weight:600; }
+</style>
+</head>
+<body>
+<main id="list-view">
+  <header>
+    <p style="margin:0"><a href="/">← SMOVE</a></p>
+    <h1>Hazards near you</h1>
+    <p class="muted" id="where">Finding your position…</p>
+  </header>
+  <div class="chips" role="tablist" id="filters"></div>
+  <p id="error" class="note" hidden></p>
+  <div id="list" aria-live="polite"></div>
+  <p class="muted"><a href="/preview">Map and routes</a> · <a href="/ride">Ride and map bumps</a></p>
+  <button class="primary fab" id="open-report">Report a hazard</button>
+</main>
+
+<main id="report-view" hidden>
+  <h1>Report a hazard</h1>
+  <p class="muted" id="report-where">The report uses your current position.</p>
+  <p id="moving" class="note" hidden>Please stop before writing a report. You can send it once you've stopped.</p>
+  <label class="muted" for="type">What is it?</label>
+  <select id="type">
+    <option value="pothole">Pothole</option><option value="rough_surface">Rough surface</option><option value="cobblestones">Cobblestones</option>
+    <option value="speed_bump">Speed bump</option><option value="tram_tracks">Tram tracks</option><option value="other">Other hazard</option>
+  </select>
+  <label class="muted" for="comment">Comment (optional)</label>
+  <textarea id="comment" maxlength="500" placeholder="e.g. deep pothole near the tram stop"></textarea>
+  <label class="chip" style="display:inline-flex;align-items:center;justify-content:center;align-self:flex-start">
+    Add a photo <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+  </label>
+  <img id="preview" class="thumb" alt="Your photo" hidden>
+  <p class="muted">A photo confirms the hazard faster. Its location data is removed on your phone and again on our server.</p>
+  <p id="report-msg" class="note" hidden></p>
+  <button class="primary" id="send">Send report</button>
+  <button id="cancel">Back</button>
+</main>
+
+<script type="module">
+const S = await import('/preview/shared.js');
+const $ = (id) => document.getElementById(id);
+const LABEL = { pothole: 'Pothole', cobblestones: 'Cobblestones', tram_tracks: 'Tram tracks', speed_bump: 'Speed bump', rough_surface: 'Rough surface', other: 'Other hazard' };
+const COLOR = { pothole: '#C2410C', cobblestones: '#B7791F', tram_tracks: '#6D4C9F', speed_bump: '#75687A', rough_surface: '#B7791F', other: '#5E6660' };
+const FILTERS = [['All', null], ['Potholes', 'pothole'], ['Rough roads', 'rough_surface,cobblestones'], ['Speed bumps', 'speed_bump'], ['Other', 'other,tram_tracks']];
+let here = [S.TURIN_CENTER.lon, S.TURIN_CENTER.lat], speedKmh = 0, filter = 0, photoB64 = null;
+
+async function deviceHash() {
+  let secret = localStorage.getItem('smove-install-secret');
+  if (!secret) { secret = crypto.randomUUID(); localStorage.setItem('smove-install-secret', secret); }
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(S.deviceHashInput(secret, Date.now())));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+$('filters').innerHTML = FILTERS.map(([l], i) => `<button class="chip" role="tab" aria-pressed="${i === 0}" data-i="${i}">${l}</button>`).join('');
+$('filters').onclick = (e) => { const i = e.target.dataset?.i; if (i == null) return; filter = +i; [...$('filters').children].forEach((b, k) => b.setAttribute('aria-pressed', k === filter)); load(); };
+
+async function load() {
+  const types = FILTERS[filter][1];
+  $('list').innerHTML = '<p class="muted">Looking for hazards…</p>';
+  try {
+    const r = await fetch(`/hazards/near?lat=${here[1]}&lon=${here[0]}&radius=2000${types ? `&types=${types}` : ''}`).then((r) => r.json());
+    $('error').hidden = true;
+    if (!r.hazards?.length) { $('list').innerHTML = '<p>No community hazards here yet.</p><p class="muted">Potholes appear here when riders feel them, or when someone reports one with a photo.</p>'; return; }
+    $('list').innerHTML = r.hazards.map((h) => {
+      const days = Math.round((Date.now() - Date.parse(h.lastSeen)) / 864e5);
+      const age = days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+      return `<article class="card" data-id="${h.id}">
+        <div class="head"><span class="dot" style="background:${COLOR[h.type]}"></span>
+          <div><h2>${LABEL[h.type]}${h.type === 'pothole' ? ` · severity ${h.severity}/3` : ''}</h2><div class="muted">${h.distanceM} m away · seen ${age}</div></div>
+          ${h.photoUrl ? `<img src="${esc(h.photoUrl)}" alt="Photo of the hazard">` : ''}</div>
+        <div class="${h.status === 'confirmed' ? 'ok' : 'wait'}">${h.status === 'confirmed' ? `Confirmed by ${h.uniqueDevices} rider${h.uniqueDevices === 1 ? '' : 's'}` : 'Waiting for confirmation'}</div>
+        <div class="votes"><button data-vote="still_there">Still there${h.votes.stillThere ? ` (${h.votes.stillThere})` : ''}</button><button data-vote="fixed">Fixed${h.votes.fixed ? ` (${h.votes.fixed})` : ''}</button></div>
+      </article>`;
+    }).join('');
+  } catch { $('error').textContent = "You seem to be offline. We'll show hazards when you're back online."; $('error').hidden = false; $('list').innerHTML = ''; }
+}
+$('list').onclick = async (e) => {
+  const vote = e.target.dataset?.vote; if (!vote) return;
+  const card = e.target.closest('.card');
+  const r = await fetch(`/hazards/${card.dataset.id}/vote`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vote, deviceHash: await deviceHash() }) });
+  card.querySelector('.votes').outerHTML = r.ok ? '<p class="muted">Thanks for your vote!</p>' : `<p class="note">${(await r.json()).message}</p>`;
+};
+
+smoveConsent().then((ok) => {
+  if (!ok || !navigator.geolocation) { $('where').textContent = 'Showing the centre of Turin.'; load(); return; }
+  navigator.geolocation.watchPosition((p) => {
+  const first = $('where').textContent.startsWith('Finding');
+  here = [p.coords.longitude, p.coords.latitude];
+  speedKmh = Math.max(0, (p.coords.speed ?? 0) * 3.6);
+  $('where').textContent = 'Within 2 km of you.';
+  $('moving').hidden = speedKmh <= S.SAFETY.NO_INTERACTION_ABOVE_KMH;
+  $('comment').disabled = $('send').disabled = speedKmh > S.SAFETY.NO_INTERACTION_ABOVE_KMH;
+  if (first) load();
+}, () => { $('where').textContent = 'Location is off: showing the centre of Turin.'; load(); }, { enableHighAccuracy: true });
+});
+setTimeout(() => { if ($('where').textContent.startsWith('Finding')) { $('where').textContent = 'Showing the centre of Turin.'; load(); } }, 6000);
+
+// Report form. The photo is redrawn on a canvas: smaller, and without its EXIF/GPS metadata.
+$('open-report').onclick = () => { $('list-view').hidden = true; $('report-view').hidden = false; window.scrollTo(0, 0); };
+$('cancel').onclick = () => { $('report-view').hidden = true; $('list-view').hidden = false; };
+$('photo').onchange = async (e) => {
+  const file = e.target.files?.[0]; if (!file) return;
+  const img = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * scale), height: Math.round(img.height * scale) });
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  photoB64 = c.toDataURL('image/jpeg', 0.7);
+  $('preview').src = photoB64; $('preview').hidden = false;
+};
+$('send').onclick = async () => {
+  $('send').disabled = true; $('send').textContent = 'Sending…';
+  try {
+    const body = { deviceHash: await deviceHash(), hazardType: $('type').value, lng: here[0], lat: here[1], ...($('comment').value.trim() && { comment: $('comment').value.trim() }), ...(photoB64 && { photoBase64: photoB64 }) };
+    const r = await fetch('/reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    $('report-msg').textContent = j.message; $('report-msg').hidden = false;
+    if (r.ok) { $('send').hidden = true; $('cancel').textContent = 'Back to hazards'; $('comment').value = ''; photoB64 = null; $('preview').hidden = true; load(); }
+  } catch { $('report-msg').textContent = "You seem to be offline. Please try again when you're back online."; $('report-msg').hidden = false; }
+  finally { $('send').disabled = false; $('send').textContent = 'Send report'; }
+};
+</script>
+</body>
+</html>

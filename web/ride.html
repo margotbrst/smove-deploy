@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>SMOVE · Ride without a destination</title>
+<meta name="theme-color" content="#1F4A2B" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="SMOVE" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon-180.png" />
+<link href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<script src="/consent.js"></script>
+<style>
+  :root { --ink:#1E2420; --muted:#5E6660; --deep:#2F6B3C; --night:#1F4A2B; --sage:#EAF3E8; --pot:#C2410C; --surface:#F6F8F5; }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  html, body { margin:0; font-family: Inter, system-ui, -apple-system, sans-serif; color: var(--ink); background: #fff; }
+  main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); display:flex; flex-direction:column; gap:16px; }
+  h1 { font: 700 26px Lexend, system-ui; margin: 0; }
+  .muted { color: var(--muted); font-size: 14px; line-height: 1.4; }
+  .card { background: var(--surface); border-radius: 20px; padding: 16px; display:flex; flex-direction:column; gap:10px; }
+  button, select { font: 600 16px Inter, system-ui; min-height: 48px; border-radius: 999px; border: 0; padding: 0 20px; cursor: pointer; }
+  select { border-radius: 14px; border: 1px solid #D3D7CF; background:#fff; font-weight: 500; }
+  .primary { background: var(--deep); color: #fff; min-height: 52px; } .ghost { background: var(--sage); color: var(--ink); }
+  .danger { background: transparent; color: var(--pot); border: 2px solid var(--pot); }
+  .row { display:flex; gap: 10px; flex-wrap: wrap; align-items:center; }
+  .status { display:inline-flex; align-items:center; gap:8px; font-weight:600; padding: 8px 14px; border-radius: 999px; background: var(--sage); align-self:flex-start; }
+  .status .dot { width:10px; height:10px; border-radius:5px; background: var(--muted); }
+  .status.active .dot { background: var(--deep); } .status.warn { background:#FFF1E6; } .status.warn .dot { background: var(--pot); }
+  .stats { display:grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { background:#fff; border-radius: 14px; padding: 10px; } .stat b { display:block; font: 700 22px Lexend, system-ui; }
+  canvas { width: 100%; height: 90px; background: #fff; border-radius: 12px; display:block; }
+  .note { background:#FFF4E5; border-left: 4px solid var(--pot); padding: 10px 14px; border-radius: 12px; font-size: 14px; }
+  a { color: var(--deep); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p style="margin:0"><a href="/">← SMOVE</a></p>
+    <h1>Ride without a destination</h1>
+    <p class="muted">Just ride: SMOVE maps the road under your wheels. Bumps are recorded automatically, with nothing to answer while you ride. At the end, you can say what they were if you want.</p>
+  </header>
+
+  <section id="setup" class="card">
+    <label class="muted" for="vehicle">Your vehicle</label>
+    <select id="vehicle"><option value="scooter">E-scooter</option><option value="bike">Bike</option><option value="skateboard">Skateboard</option></select>
+    <p class="muted">Mount your phone on the handlebar or deck and keep this page open: Safari pauses the sensors if you switch apps or lock the screen.</p>
+    <p class="muted">Follow Italian traffic rules: helmet, speed limits, no sidewalks.</p>
+    <button id="start" class="primary">Start ride</button>
+    <button id="demo" class="ghost">Try it without riding</button>
+    <p id="env-note" class="note" hidden></p>
+  </section>
+
+  <section id="live" class="card" hidden>
+    <div id="status" class="status"><span class="dot"></span><span id="status-text">Getting ready…</span></div>
+    <canvas id="graph" width="600" height="180" aria-label="Live vertical vibration"></canvas>
+    <div class="stats">
+      <div class="stat"><b id="s-speed">0</b><span class="muted">km/h</span></div>
+      <div class="stat"><b id="s-km">0.0</b><span class="muted">km</span></div>
+      <div class="stat"><b id="s-time">0</b><span class="muted">min</span></div>
+    </div>
+    <div class="row">
+      <button id="fake" class="ghost" hidden style="background:#C2410C;color:#fff">Simulate a bump</button>
+      <button id="end" class="danger">End ride</button>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+const S = await import('/preview/shared.js');
+const { createRide, startSensors, showSummary } = await import('/ridekit.js');
+const $ = (id) => document.getElementById(id);
+let ride = null, demo = false, watch = null, wake = null, ui = null, demoTimer = null, pos = null, km = 0, t0 = 0;
+
+const STATUS = {
+  warming_up: ['Getting ready… keep riding', ''], too_slow: ['Ride faster than 5 km/h to map the road', ''],
+  not_mounted: ['Mount your phone to map the road', 'warn'], no_gps: ['Waiting for a good GPS signal', 'warn'],
+};
+function drawGraph(sig) {
+  const c = $('graph'), g = c.getContext('2d'), W = c.width, H = c.height; g.clearRect(0, 0, W, H);
+  g.strokeStyle = '#EAF3E8'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+  if (!sig.length) return;
+  const max = Math.max(2, ...sig.map(Math.abs));
+  g.strokeStyle = '#2F6B3C'; g.lineWidth = 3; g.lineJoin = 'round'; g.beginPath();
+  sig.forEach((v, i) => { const x = (i / Math.max(1, sig.length - 1)) * W, y = H / 2 - (v / max) * (H / 2 - 4); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+}
+function note(text) { $('env-note').textContent = text; $('env-note').hidden = !text; }
+
+function begin(isDemo) {
+  demo = isDemo; km = 0; t0 = Date.now(); pos = null; note('');
+  ride = createRide({ vehicle: $('vehicle').value, demo });
+  ride.begin();
+  $('setup').hidden = true; $('live').hidden = false; $('fake').hidden = !demo;
+  ui = setInterval(() => {
+    $('s-time').textContent = Math.floor((Date.now() - t0) / 60000);
+    $('s-km').textContent = (km / 1000).toFixed(1);
+    if (demo) { $('status').className = 'status active'; $('status-text').textContent = 'Demo: nothing is recorded or sent'; return; }
+    const st = ride.status();
+    const [text, cls] = st.state === 'active' ? [st.calibrating ? 'Mapping the road · learning your vehicle' : 'Mapping the road', 'active'] : STATUS[st.state];
+    $('status').className = `status ${cls}`; $('status-text').textContent = text;
+    drawGraph(ride.signal());
+  }, 250);
+}
+
+$('start').onclick = async () => {
+  const sensors = await startSensors(); // the Start tap lets Safari use the motion sensors
+  if (!window.isSecureContext) return note('Open SMOVE through its https address: Safari only gives motion sensors to secure pages.');
+  if (sensors === 'unsupported') return note('This browser has no motion sensors. Open SMOVE on your phone.');
+  if (sensors === 'denied') return note('Motion access was refused. In Safari, tap "aA" → Website Settings → Motion & Orientation Access → Allow, then try again.');
+  if (!(await smoveConsent(true))) return note('SMOVE needs your agreement to use location and motion sensors. You can still try it without riding.');
+  begin(false);
+  watch = navigator.geolocation.watchPosition((p) => {
+    const at = [p.coords.longitude, p.coords.latitude];
+    const kmh = p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 3.6 : 0;
+    if (pos) km += S.dist(S.toXY(pos), S.toXY(at));
+    pos = at;
+    ride.fix(at, kmh, p.coords.heading ?? null, p.coords.accuracy ?? 99);
+    $('s-speed').textContent = Math.round(kmh);
+  }, () => note('Location is off. Allow location for this site to map bumps.'), { enableHighAccuracy: true, maximumAge: 0 });
+  navigator.wakeLock?.request('screen').then((l) => { wake = l; }, () => {});
+};
+
+$('demo').onclick = () => {
+  begin(true);
+  // A pretend ride along Via Po so the summary map has something to show.
+  let m = 0; const from = S.toXY([7.6866, 45.0705]);
+  demoTimer = setInterval(() => {
+    m += 5; km = m; pos = S.toLngLat([from[0] + m * 0.7, from[1] - m * 0.7]);
+    ride.fix(pos, 18, 135, 4);
+    $('s-speed').textContent = 18;
+    drawGraph(Array.from({ length: 150 }, () => (Math.random() - 0.5) * 0.12));
+  }, 300);
+};
+$('fake').onclick = () => ride?.simulateBump(pos ?? [7.6866, 45.0705]);
+
+$('end').onclick = async () => {
+  clearInterval(ui); clearInterval(demoTimer);
+  if (watch != null) navigator.geolocation.clearWatch(watch);
+  wake?.release?.();
+  const r = await ride.end();
+  $('live').hidden = true; $('setup').hidden = false;
+  showSummary({
+    title: demo ? 'Demo ride complete' : 'Ride finished',
+    stats: [[`${(km / 1000).toFixed(1)} km`, 'Distance'], [`${Math.max(1, Math.round((Date.now() - t0) / 60000))} min`, 'Time'], [String(r.felt), 'Bumps felt']],
+    bumps: r.bumps, demo, mapped: r.mapped, felt: r.felt,
+  });
+};
+if (!window.isSecureContext) note('This page is not on https: motion sensors only work on the https address of SMOVE.');
+</script>
+</body>
+</html>

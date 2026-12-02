@@ -1,0 +1,9 @@
+{
+  "priority": [
+    { "if": "road_class == STEPS || road_class == TRACK || road_class == BRIDLEWAY", "multiply_by": "0" },
+    { "if": "surface == COBBLESTONE || surface == UNPAVED || surface == GRAVEL || surface == DIRT || surface == GROUND", "multiply_by": "0.2" }
+  ],
+  "speed": [
+    { "if": "true", "limit_to": "12" }
+  ]
+}

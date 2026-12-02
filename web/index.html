@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SMOVE · Plan a route</title>
+<meta name="theme-color" content="#1F4A2B" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="SMOVE" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon-180.png" />
+<script src="/consent.js"></script>
+<link href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<style>
+  :root { --ink:#1E2420; --muted:#5E6660; --deep:#2F6B3C; --night:#1F4A2B; --sage:#EAF3E8; }
+  html, body, #map { margin:0; height:100%; font-family: Inter, system-ui, sans-serif; color: var(--ink); }
+  .panel { position:absolute; top:16px; left:16px; width:340px; background:#fff; border-radius:18px; box-shadow:0 6px 24px rgba(0,0,0,.14); padding:16px; z-index:2; }
+  .panel h1 { font: 700 18px Lexend, system-ui; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  input { width:100%; box-sizing:border-box; min-height:44px; border-radius:14px; border:1px solid #D3D7CF; padding:0 14px; font-size:16px; margin-top:12px; }
+  ul { list-style:none; margin:8px 0 0; padding:0; max-height:260px; overflow:auto; }
+  li { padding:10px 8px; border-radius:12px; cursor:pointer; min-height:44px; box-sizing:border-box; }
+  li:hover { background: var(--sage); }
+  li b { display:block; font-weight:600; }
+  .row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { min-height:44px; padding:0 14px; border-radius:999px; border:0; background:var(--sage); color:var(--ink); font-weight:600; cursor:pointer; }
+  button.on { background:var(--night); color:#fff; }
+  .legend { margin-top:12px; display:grid; gap:6px; font-size:13px; }
+  .legend span { display:inline-block; width:28px; height:6px; border-radius:3px; margin-right:8px; vertical-align:middle; }
+  #stats { margin-top:8px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <h1><a href="/" style="color:inherit;text-decoration:none" aria-label="SMOVE home">←</a> Plan a route</h1>
+  <div class="muted"><a href="/ride" style="color:#2F6B3C;font-weight:600">Ride without a destination</a> · <a href="/reports" style="color:#2F6B3C;font-weight:600">Hazards near me</a></div>
+  <input id="q" placeholder="Where to?" autocomplete="off" aria-label="Search a place in Turin" />
+  <ul id="results"></ul>
+  <div class="row">
+    <button id="hz" class="on" aria-pressed="true">Hazards</button>
+    <button id="mode" aria-pressed="false">Dark mode</button>
+  </div>
+  <div class="legend" id="legend"></div>
+  <div class="muted" id="stats"></div>
+</div>
+<div class="panel routes" aria-label="Route options">
+  <h1>Routes</h1>
+  <div class="trip">
+    <label class="tfield"><span>From</span><input id="from" placeholder="My location" autocomplete="off" aria-label="Start: search a place in Turin, empty for my location"></label>
+    <ul id="from-results" class="sugg"></ul>
+    <label class="tfield"><span>To</span><input id="to" placeholder="Where to?" autocomplete="off" aria-label="Destination: search a place in Turin"></label>
+    <ul id="to-results" class="sugg"></ul>
+  </div>
+  <div class="row">
+    <select id="trip" aria-label="Example trips">
+      <option value="">Examples…</option>
+      <option value="7.6783,45.0621|7.6932,45.069|Porta Nuova|Mole Antonelliana" selected>Porta Nuova → Mole</option>
+      <option value="7.6783,45.0621|7.6597,45.0628|Porta Nuova|Politecnico di Torino">Porta Nuova → Politecnico</option>
+      <option value="7.6935,45.065|7.6848,45.0545|Piazza Vittorio Veneto|Parco del Valentino">P. Vittorio → Valentino</option>
+    </select>
+    <select id="veh" aria-label="Vehicle"><option value="scooter">E-scooter</option><option value="bike">Bike</option><option value="skateboard">Skateboard</option></select>
+  </div>
+  <div id="trip-note" class="muted" hidden></div>
+  <label class="slider"><span>Fastest</span><input id="prio" type="range" min="0" max="100" step="5" value="50" aria-label="Fastest to smoothest"><span>Smoothest</span></label>
+  <div id="cards"></div>
+  <button id="start" class="on" style="width:100%;margin-top:12px;min-height:52px;font-size:16px">Start ride</button>
+  <button id="demo" style="width:100%;margin-top:8px">Demo ride (simulated)</button>
+  <p class="muted" style="margin:8px 0 0">Bumps are recorded automatically during the ride. You can say what they were at the end, if you want.</p>
+</div>
+<div id="nav" hidden>
+  <div class="nav-banner" role="status" aria-live="polite"><div id="nav-icon" class="nav-icon">↑</div><div><div id="nav-dist" class="nav-dist">…</div><div id="nav-street" class="nav-street"></div></div></div>
+  <div id="nav-alert" class="nav-alert" role="alert" hidden></div>
+  <div class="nav-eta"><div><b id="nav-min">–</b><div id="nav-rest" class="muted"></div><div id="nav-mode" class="muted" style="font-size:12px"></div></div><button id="nav-bump" hidden style="background:#C2410C;color:#fff">Simulate a bump</button><button id="nav-end">End ride</button></div>
+</div>
+<style>
+  #nav { position:absolute; inset:0; pointer-events:none; z-index:5; }
+  #nav > * { pointer-events:auto; }
+  .nav-banner { position:absolute; top:16px; left:50%; transform:translateX(-50%); width:min(420px, calc(100% - 32px)); background:#1F4A2B; color:#fff; border-radius:24px; padding:16px; display:flex; gap:16px; align-items:center; }
+  .nav-icon { font: 700 40px Lexend, system-ui; width:52px; text-align:center; }
+  .nav-dist { font: 700 30px Lexend, system-ui; } .nav-street { font: 500 17px Inter, system-ui; }
+  .nav-alert { position:absolute; top:128px; left:50%; transform:translateX(-50%); width:min(420px, calc(100% - 32px)); color:#fff; border-radius:18px; padding:14px 16px; font: 600 17px Inter, system-ui; box-sizing:border-box; }
+  .nav-eta { position:absolute; bottom:0; left:50%; transform:translateX(-50%); width:min(452px, 100%); background:#fff; border-radius:24px 24px 0 0; padding:16px; display:flex; align-items:center; gap:12px; box-shadow:0 -6px 24px rgba(0,0,0,.12); box-sizing:border-box; }
+  .nav-eta > div { flex:1 } .nav-eta b { font: 700 24px Lexend, system-ui; }
+  #nav-end { background:transparent; border:2px solid #C2410C; color:#C2410C; }
+  body.riding .panel { display:none; }
+</style>
+<script type="module">
+  // Navigation with the app's own code (packages/shared) + automatic bump detection (ridekit.js).
+  const S = await import('/preview/shared.js');
+  const { createRide, startSensors, showSummary } = await import('/ridekit.js');
+  const $ = (id) => document.getElementById(id);
+  const ARROWS = { straight: '↑', 'slight-left': '↖', left: '↰', 'sharp-left': '↰', 'slight-right': '↗', right: '↱', 'sharp-right': '↱', 'u-turn': '↶', roundabout: '⟳', arrive: '⚑', 'keep-left': '↖', 'keep-right': '↗' };
+  const ALERT_BG = { sharp_tram_crossing: '#C2410C', pothole: '#C2410C', tram_crossing: '#6D4C9F', tram_along: '#6D4C9F', cobblestones: '#8A5A12', rough_surface: '#8A5A12' };
+  const DEMO_KMH = 18;
+  let session = null;
+
+  function selected() {
+    if (!routeData?.choices) return null;
+    const id = selectedId ?? routeData.choices.find((c) => c.recommended).id;
+    return { choice: routeData.choices.find((c) => c.id === id), cand: routeData.candidates.find((c) => c.id === id) };
+  }
+
+  /** One ride on a route: real GPS (demo = false) or simulated rider (demo = true). */
+  function run({ demo, cand, choice }) {
+    const vehicle = $('veh').value;
+    const ride = createRide({ vehicle, demo, knownAlerts: cand.metrics.alerts });
+    let route = S.prepareRoute(cand.coordinates), steps = cand.steps, alerts = cand.metrics.alerts, durationS = cand.metrics.durationS;
+    const announced = new Set(), off = new S.OffRouteDetector();
+    let hint = 0, alertTimer = null, timer = null, watch = null, rerouting = false, arrived = false, pos = null, travelled = 0;
+    const startedAt = Date.now();
+    const el = document.createElement('div');
+    el.style.cssText = 'width:22px;height:22px;border-radius:11px;background:#2563A8;border:4px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)';
+    const rider = new maplibregl.Marker({ element: el }).setLngLat(cand.coordinates[0]).addTo(map);
+    document.body.classList.add('riding'); $('nav').hidden = false;
+    $('nav-bump').hidden = !demo;
+    $('nav-mode').textContent = demo ? `Demo ride · ${DEMO_KMH} km/h, 5× faster` : 'Recording bumps automatically';
+    ride.begin();
+
+    const say = (t) => { if ('speechSynthesis' in window) { speechSynthesis.cancel(); speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(t), { lang: 'en-GB' })); } };
+    async function reroute(from) {
+      rerouting = true; $('nav-street').textContent = 'Rerouting…'; say('Rerouting.');
+      try {
+        const r = await fetch('/routes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: from, end: tripTo.at, vehicle, priority: +$('prio').value }) }).then((x) => x.json());
+        const choices = S.chooseRoutes(r.candidates, +$('prio').value);
+        const pick = choices.find((c) => c.type === choice.type) ?? choices.find((c) => c.recommended);
+        const next = r.candidates.find((c) => c.id === pick.id);
+        route = S.prepareRoute(next.coordinates); steps = next.steps; alerts = next.metrics.alerts; durationS = next.metrics.durationS;
+        hint = 0; announced.clear(); off.reset();
+        drawRoutes(); // keep the map in sync
+      } catch { off.reset(); }
+      rerouting = false;
+    }
+
+    function onFix(at, kmh, heading, acc) {
+      if (arrived) return;
+      if (pos) travelled += S.dist(S.toXY(pos), S.toXY(at));
+      pos = at;
+      ride.fix(at, kmh, heading, acc);
+      const f = S.locate(route, at, hint); hint = f.segIndex;
+      rider.setLngLat(at);
+      map.easeTo({ center: f.offM < 25 ? f.snapped : at, bearing: S.bearingAt(route, f.alongM), zoom: 17, pitch: 45, duration: demo ? 250 : 900 });
+      if (S.hasArrived(route, f.alongM, f.offM)) { arrived = true; $('nav-dist').textContent = 'Arrived'; $('nav-street').textContent = 'You have arrived. Tap End ride.'; say('You have arrived.'); return; }
+      const up = S.upcomingStep(steps, f.alongM);
+      $('nav-icon').textContent = ARROWS[S.maneuverIcon(up?.step.sign ?? 0)];
+      $('nav-dist').textContent = up ? S.formatDistance(up.inM) : '…';
+      if (!rerouting) $('nav-street').textContent = up ? (up.step.street || up.step.instruction) : '';
+      const left = S.remaining(route, f.alongM, durationS);
+      $('nav-min').textContent = `${Math.max(1, Math.ceil(left.timeS / 60))} min`;
+      $('nav-rest').textContent = `${S.formatDistance(left.distanceM)} left`;
+      const a = S.dueAlert(alerts, f.alongM, announced);
+      if (a) {
+        announced.add(a.id);
+        const box = $('nav-alert');
+        box.textContent = a.message; box.style.background = ALERT_BG[a.kind]; box.hidden = false;
+        clearTimeout(alertTimer); alertTimer = setTimeout(() => { box.hidden = true; }, demo ? 2500 : 7000);
+        say(a.message);
+      }
+      if (!demo && !rerouting && off.update(f.offM, Date.now())) reroute(at);
+      if (!demo) {
+        const st = ride.status().state;
+        $('nav-mode').textContent = st === 'not_mounted' ? 'Mount your phone to map the road' : st === 'active' ? 'Recording bumps automatically' : st === 'no_gps' ? 'Waiting for a good GPS signal' : 'Recording bumps automatically';
+      }
+    }
+
+    if (demo) {
+      const it = S.simulateRide(route, DEMO_KMH);
+      timer = setInterval(() => { const n = it.next(); if (n.done) { clearInterval(timer); return; } onFix(n.value, DEMO_KMH, null, 4); }, 200);
+    } else {
+      watch = navigator.geolocation.watchPosition(
+        (p) => onFix([p.coords.longitude, p.coords.latitude], Math.max(0, (p.coords.speed ?? 0) * 3.6), p.coords.heading ?? null, p.coords.accuracy ?? 50),
+        () => { $('nav-street').textContent = 'Location is off. Allow location for this site.'; },
+        { enableHighAccuracy: true, maximumAge: 0 },
+      );
+      navigator.wakeLock?.request('screen').then((l) => { session.wake = l; }, () => {});
+    }
+
+    session = {
+      simulateBump() { ride.simulateBump(pos ?? cand.coordinates[0]); },
+      async end() {
+        clearInterval(timer); if (watch != null) navigator.geolocation.clearWatch(watch);
+        session.wake?.release?.(); speechSynthesis?.cancel?.();
+        const r = await ride.end();
+        rider.remove(); document.body.classList.remove('riding'); $('nav').hidden = true; $('nav-alert').hidden = true;
+        map.easeTo({ pitch: 0, bearing: 0 });
+        const km = ((demo ? route.total : travelled) / 1000).toFixed(1);
+        const min = Math.max(1, Math.round((demo ? durationS : (Date.now() - startedAt) / 1000) / 60));
+        showSummary({
+          title: demo ? 'Demo ride complete' : (arrived ? 'You made it' : 'Ride ended'),
+          stats: [[`${km} km`, 'Distance'], [`${min} min`, 'Time'], [String(cand.metrics.smoothness), 'Smoothness']],
+          bumps: r.bumps, demo, mapped: r.mapped, felt: r.felt,
+        });
+        session = null;
+      },
+    };
+  }
+
+  $('nav-end').onclick = () => session?.end();
+  $('nav-bump').onclick = () => session?.simulateBump();
+  $('demo').onclick = () => { const s = selected(); if (s && !session) run({ demo: true, ...s }); };
+  // Real ride: this tap also lets Safari use the motion sensors (iOS asks only after a tap).
+  $('start').onclick = async () => {
+    const s = selected(); if (!s || session) return;
+    const sensors = await startSensors(); // first, while the tap is fresh
+    if (!(await smoveConsent(true))) return;
+    if (!navigator.geolocation) { tripNote('This browser has no location.'); return; }
+    if (sensors !== 'granted') tripNote(sensors === 'denied' ? 'Motion access refused: navigation works, but bumps are not recorded. Allow it in Safari settings (aA → Website Settings).' : '');
+    run({ demo: false, ...s });
+  };
+</script>
+<style>
+  .trip { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+  .tfield { display:flex; align-items:center; gap:8px; background:#F6F8F5; border-radius:14px; padding:0 4px 0 12px; }
+  .tfield span { font: 600 13px Inter, system-ui; color:#5E6660; width:36px; }
+  .tfield input { margin:0; border:0; background:transparent; min-height:44px; flex:1; }
+  .sugg { margin:0; max-height:200px; } .sugg:empty { display:none; }
+  .sugg li { padding:8px; }
+$1 width:360px; max-height:calc(100% - 64px); overflow:auto; }
+  select { min-height:44px; border-radius:12px; border:1px solid #D3D7CF; padding:0 10px; font-size:14px; background:#fff; }
+  .slider { display:flex; align-items:center; gap:8px; margin:12px 0; font-size:13px; font-weight:600; }
+  .slider input { flex:1; accent-color: var(--deep); min-height:44px; }
+  .card { border:2px solid #EAF3E8; border-radius:16px; padding:12px; margin-top:10px; cursor:pointer; }
+  .card.sel { border-color: var(--c); }
+  .card h3 { margin:0; font: 600 15px Lexend, system-ui; display:flex; align-items:center; gap:8px; }
+  .dot { width:12px; height:12px; border-radius:6px; background: var(--c); }
+  .badge { margin-left:auto; background: var(--night); color:#fff; font: 600 12px Inter, system-ui; padding:3px 10px; border-radius:999px; }
+  .time { font: 700 22px Lexend, system-ui; margin:6px 0 2px; } .time span { font: 400 14px Inter, system-ui; color: var(--muted); margin-left:8px; }
+  .bar { height:8px; border-radius:4px; background:#EAF3E8; overflow:hidden; margin:6px 0; } .bar > i { display:block; height:100%; border-radius:4px; }
+  /* Phone (plan B in Safari): search on top, routes as a bottom sheet. */
+  @media (max-width: 700px) {
+    .panel { left: 8px; right: 8px; width: auto; top: 8px; padding: 12px; border-radius: 16px; }
+    .panel:not(.routes) .legend, .panel:not(.routes) #stats, .panel:not(.routes) > .muted:first-of-type { display: none; }
+    .panel.routes { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 48vh; }
+    .panel h1 { font-size: 16px; }
+    .card { padding: 10px; }
+  }
+</style>
+<script>
+const ROUTE_COLORS = { fastest: '#75687A', balanced: '#2563A8', safest: '#2F6B3C' };
+let routeData = null, selectedId = null, lastReq = 0;
+
+// ---- Free trip choice: From (my location or a searched place) → To (a searched place) ----------
+const TURIN = { minLon: 7.57, minLat: 45.0, maxLon: 7.78, maxLat: 45.14 };
+const inTurin = ([lon, lat]) => lon >= TURIN.minLon && lon <= TURIN.maxLon && lat >= TURIN.minLat && lat <= TURIN.maxLat;
+let tripFrom = null, tripTo = null, myPos = null; // { name, at: [lng, lat] }; tripFrom null = my location
+// Location only after the rider agreed (consent screen on the first visit).
+let geoWatch = null;
+function startGeo() {
+  if (geoWatch != null || !navigator.geolocation) return;
+  geoWatch = navigator.geolocation.watchPosition((p) => {
+    const had = !!myPos;
+    myPos = [p.coords.longitude, p.coords.latitude];
+    if (!had && !tripFrom && tripTo) loadRoutes();
+  }, () => {}, { enableHighAccuracy: true });
+}
+smoveConsent().then((ok) => ok && startGeo());
+
+function tripNote(text) { const n = document.getElementById('trip-note'); n.textContent = text || ''; n.hidden = !text; }
+function startPoint() {
+  if (tripFrom) return tripFrom.at;
+  return myPos && inTurin(myPos) ? myPos : null;
+}
+
+/** Autocomplete on an input with the API's Turin geocoder; the start field also offers "My location". */
+function autocomplete(inputId, listId, onPick, withMyLocation) {
+  const input = document.getElementById(inputId), list = document.getElementById(listId);
+  let timer, places = [];
+  const render = (items) => {
+    places = items;
+    const mine = withMyLocation ? '<li data-i="me"><b>My location</b><span class="muted">Start from where you are</span></li>' : '';
+    list.innerHTML = mine + items.map((p, i) => `<li data-i="${i}"><b>${p.name}</b><span class="muted">${p.address}</span></li>`).join('');
+  };
+  input.onfocus = () => { if (withMyLocation && !input.value) render([]); };
+  input.oninput = () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { withMyLocation ? render([]) : (list.innerHTML = ''); return; }
+    timer = setTimeout(async () => {
+      const c = map.getCenter();
+      const r = await fetch(`${API}/geocode?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lng}`).then((x) => x.json()).catch(() => ({ places: [] }));
+      render(r.places || []);
+      if (!places.length) list.innerHTML += '<li class="muted">No places found in Turin.</li>';
+    }, 300);
+  };
+  list.onclick = (e) => {
+    const li = e.target.closest('li[data-i]'); if (!li) return;
+    list.innerHTML = '';
+    if (li.dataset.i === 'me') { input.value = ''; smoveConsent(true).then((ok) => { if (ok) startGeo(); onPick(null); }); return; }
+    const p = places[+li.dataset.i];
+    input.value = p.name;
+    onPick({ name: p.name, at: [p.lng, p.lat] });
+  };
+}
+autocomplete('from', 'from-results', (p) => { tripFrom = p; document.getElementById('trip').value = ''; loadRoutes(); }, true);
+autocomplete('to', 'to-results', (p) => { tripTo = p; document.getElementById('trip').value = ''; loadRoutes(); }, false);
+function setExample() {
+  const v = document.getElementById('trip').value; if (!v) return;
+  const [s, e, sn, en] = v.split('|');
+  tripFrom = { name: sn, at: s.split(',').map(Number) }; tripTo = { name: en, at: e.split(',').map(Number) };
+  document.getElementById('from').value = sn; document.getElementById('to').value = en;
+}
+
+async function loadRoutes() {
+  const req = ++lastReq;
+  setExample();
+  const s = startPoint(), e = tripTo?.at;
+  if (!e) { tripNote('Search a destination in Turin above, or pick an example.'); document.getElementById('cards').innerHTML = ''; return; }
+  if (!s) { tripNote(myPos ? "You're not in Turin right now: search a start point above." : 'Allow location, or search a start point above.'); document.getElementById('cards').innerHTML = ''; return; }
+  tripNote(tripFrom ? '' : 'Starting from your location.');
+  const body = { start: s, end: e, vehicle: document.getElementById('veh').value, priority: +document.getElementById('prio').value };
+  document.getElementById('cards').innerHTML = '<div class="muted">Finding routes…</div>';
+  // The free server sleeps after 15 min idle: while it wakes up (about 1–2 min) the route engine answers 503
+  // or the host answers an error page. Retry every 10 s for up to 3 minutes instead of giving up.
+  let json = null;
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const r = await fetch(`${API}/routes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    json = r ? await r.json().catch(() => null) : null;
+    if (req !== lastReq) return; // a newer request was sent meanwhile
+    const waking = !r || !json || r.status === 503 || r.status === 502 || r.status === 504;
+    if (!waking) break;
+    document.getElementById('cards').innerHTML = '<div class="muted">SMOVE is waking up after a pause. Routes will appear by themselves in about a minute…</div>';
+    await new Promise((ok) => setTimeout(ok, 10000));
+    if (req !== lastReq) return;
+  }
+  if (!json) { document.getElementById('cards').innerHTML = '<div class="muted">SMOVE can\'t be reached right now. Check your connection and try again.</div>'; return; }
+  routeData = json; selectedId = null;
+  if (!routeData.candidates) { document.getElementById('cards').innerHTML = `<div class="muted">${routeData.message}</div>`; return; }
+  const pts = routeData.candidates.flatMap((c) => c.coordinates);
+  const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
+  map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: innerWidth <= 700 ? { top: 140, bottom: innerHeight * 0.5, left: 30, right: 30 } : { top: 60, bottom: 60, left: 400, right: 420 } });
+  drawRoutes();
+}
+function drawRoutes() {
+  if (!routeData?.choices) return;
+  const rec = routeData.choices.find((c) => c.recommended)?.id;
+  const active = selectedId ?? rec;
+  const fc = { type: 'FeatureCollection', features: routeData.choices.map((c) => ({ type: 'Feature', properties: { color: ROUTE_COLORS[c.type], selected: c.id === active ? 1 : 0 }, geometry: { type: 'LineString', coordinates: routeData.candidates.find((x) => x.id === c.id).coordinates } })) };
+  // The cards never wait for the map: if the base map is still loading, the lines are drawn on 'style.load'.
+  try { drawRouteLines(fc); } catch { /* map style not ready yet */ }
+  const label = { fastest: 'Fastest', balanced: 'Balanced', safest: 'Safest' };
+  drawCards(label, active);
+}
+function drawRouteLines(fc) {
+  if (!map.getSource('routes')) {
+    map.addSource('routes', { type: 'geojson', data: fc });
+    map.addLayer({ id: 'route-other', type: 'line', source: 'routes', filter: ['==', ['get', 'selected'], 0], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#B4BAB5', 'line-width': 6 } });
+    map.addLayer({ id: 'route-casing', type: 'line', source: 'routes', filter: ['==', ['get', 'selected'], 1], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': 11 } });
+    map.addLayer({ id: 'route-sel', type: 'line', source: 'routes', filter: ['==', ['get', 'selected'], 1], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 7 } });
+  } else map.getSource('routes').setData(fc);
+}
+function drawCards(label, active) {
+  document.getElementById('cards').innerHTML = routeData.choices.map((c) => {
+    const x = routeData.candidates.find((k) => k.id === c.id), m = x.metrics;
+    const sharp = m.crossings.filter((k) => k.kind === 'shallow').length;
+    const barColor = m.smoothness >= 75 ? '#2F6B3C' : m.smoothness >= 50 ? '#B7791F' : '#C2410C';
+    return `<div class="card ${c.id === active ? 'sel' : ''}" style="--c:${ROUTE_COLORS[c.type]}" data-id="${c.id}" role="radio" aria-checked="${c.id === active}">
+      <h3><span class="dot"></span>${c.alsoSafest ? 'Fastest &amp; smoothest' : label[c.type]}${c.recommended ? '<span class="badge">Recommended</span>' : ''}</h3>
+      <div class="time">${Math.round(m.durationS / 60)} min<span>${(m.distanceM / 1000).toFixed(1)} km</span></div>
+      <div class="muted">Smoothness ${m.smoothness}/100</div><div class="bar"><i style="width:${m.smoothness}%;background:${barColor}"></i></div>
+      <div class="muted">${x.reason}</div>
+      <div class="muted">${Math.round(m.laneShare * 100)}% bike lanes · ${sharp ? `<b style="color:#C2410C">${sharp} sharp tram crossing${sharp > 1 ? 's' : ''}</b>` : `${m.crossings.length} safe tram crossings`} · ${m.cobblesM} m setts · ${m.tramAlongM} m along rails</div>
+    </div>`;
+  }).join('');
+  document.querySelectorAll('.card').forEach((el) => el.onclick = () => { selectedId = el.dataset.id; drawRoutes(); });
+}
+document.getElementById('trip').onchange = loadRoutes;
+document.getElementById('veh').onchange = loadRoutes;
+document.getElementById('prio').onchange = loadRoutes;
+// `map` is created by the next script: wait for the page, then for the first style.
+window.addEventListener('load', () => {
+  // Routes come from SMOVE's own server: start them when the map is ready, or after 4 s at the latest,
+  // so a slow or failing base-map service never blocks them.
+  let started = false;
+  const go = () => { if (!started) { started = true; loadRoutes(); } };
+  map.once('idle', go); setTimeout(go, 4000);
+  map.on('style.load', () => { if (routeData) setTimeout(drawRoutes, 50); }); // redraw after dark/light switch
+});
+
+const API = location.origin;
+let mode = 'light', showHazards = true, marker;
+const map = new maplibregl.Map({ container: 'map', center: [7.6869, 45.0703], zoom: 14, hash: true });
+map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+
+// The free base-map service sometimes fails one request (error 520) and the map then stays grey.
+// Watchdog: if the base map (style + its tile source 'omt') is not loaded after 8 s, load it again (up to 5 times).
+let styleTries = 0, styleWatch;
+const baseMapOk = () => { try { return map.queryRenderedFeatures().some((f) => f.source === 'omt'); } catch { return false; } };
+async function loadStyle() {
+  clearTimeout(styleWatch);
+  // Only when the page is on screen: a hidden tab does not draw the map at all.
+  styleWatch = setTimeout(() => { if (document.visibilityState === 'visible' && !baseMapOk() && styleTries++ < 5) loadStyle(); }, 8000);
+  const s = await fetch(`${API}/preview/style.json?mode=${mode}`).then((r) => r.json()).catch(() => null);
+  if (!s) return; // the watchdog retries
+  const overlays = s.overlays; delete s.overlays;
+  s.sources['smove-hazards'] = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+  s.sources['smove-bikelanes'] = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+  s.layers.splice(s.layers.findIndex(l => l.id === 'water-label'), 0, ...overlays);
+  map.setStyle(s);
+  map.once('styledata', refresh);
+}
+
+async function refresh() {
+  const b = map.getBounds(), z = Math.round(map.getZoom());
+  const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(n => n.toFixed(5)).join(',');
+  // A busy server (429) or a network hiccup keeps the current layers; the next map move retries.
+  const get = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const [h, l] = await Promise.all([get(`${API}/hazards?bbox=${bbox}&zoom=${z}`), get(`${API}/layers/bikelanes?bbox=${bbox}&zoom=${z}`)]);
+  if (!h?.features || !l?.features) return;
+  map.getSource('smove-hazards')?.setData(showHazards ? h : { type: 'FeatureCollection', features: [] });
+  map.getSource('smove-bikelanes')?.setData(l);
+  const c = t => h.features.filter(f => f.properties.type === t).length;
+  const stats = document.getElementById('stats');
+  if (stats) stats.textContent =
+    `In view: ${c('tram_tracks')} tram, ${c('cobblestones')} cobblestone, ${c('rough_surface')} rough segments · ${l.features.length} bike lanes`;
+}
+map.on('moveend', refresh);
+
+const legend = [['Tram tracks','#6D4C9F'],['Cobblestones / setts','#B7791F'],['Rough surface','#B7791F'],['Bike lane','#2F6B3C']];
+document.getElementById('legend').innerHTML = legend.map(([n,c]) => `<div><span style="background:${c}"></span>${n}</div>`).join('');
+
+document.getElementById('hz').onclick = e => { showHazards = !showHazards; e.target.classList.toggle('on', showHazards); e.target.setAttribute('aria-pressed', showHazards); refresh(); };
+document.getElementById('mode').onclick = e => { mode = mode === 'light' ? 'dark' : 'light'; e.target.classList.toggle('on', mode === 'dark'); loadStyle(); };
+
+let t;
+document.getElementById('q').oninput = e => {
+  clearTimeout(t);
+  const q = e.target.value.trim();
+  if (q.length < 2) { document.getElementById('results').innerHTML = ''; return; }
+  t = setTimeout(async () => {
+    const c = map.getCenter();
+    const r = await fetch(`${API}/geocode?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lng}`).then(r => r.json());
+    const ul = document.getElementById('results');
+    ul.innerHTML = (r.places || []).map((p, i) => `<li data-i="${i}"><b>${p.name}</b><span class="muted">${p.address}</span></li>`).join('') || '<li class="muted">No places found in Turin.</li>';
+    ul.querySelectorAll('li[data-i]').forEach(li => li.onclick = () => {
+      const p = r.places[+li.dataset.i];
+      marker?.remove(); marker = new maplibregl.Marker({ color: '#2F6B3C' }).setLngLat([p.lng, p.lat]).addTo(map);
+      ul.innerHTML = '';
+      // The top search is also the destination of the routes panel.
+      tripTo = { name: p.name, at: [p.lng, p.lat] };
+      document.getElementById('to').value = p.name; document.getElementById('trip').value = '';
+      loadRoutes();
+    });
+  }, 250);
+};
+loadStyle();
+</script>
+</body>
+</html>
